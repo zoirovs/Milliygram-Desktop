@@ -248,6 +248,7 @@ jobs:
             -D TDESKTOP_API_ID=%API_ID% ^
             -D TDESKTOP_API_HASH=%API_HASH% ^
             -D CMAKE_CONFIGURATION_TYPES=Release ^
+            -D CMAKE_OBJECT_PATH_MAX=200 ^
             -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= ^
             -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
             -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON
@@ -261,7 +262,7 @@ jobs:
           cmake --build ..\out --config Release --parallel
           if not errorlevel 1 goto built
           set /a TRIES+=1
-          if %TRIES% lss 5 goto retry
+          if %TRIES% lss 3 goto retry
           exit /b 1
           :built
 
