@@ -200,8 +200,37 @@ jobs:
         if: always() && steps.libres.outputs.state == 'failed'
         run: exit /b 1
 
-      - name: Milliygram build.
+      - name: Restore build cache.
+        id: cache-out
         if: steps.libres.outputs.state == 'cached' || steps.libres.outputs.state == 'done'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}\out
+          key: milliy-out-${{ github.ref_name }}-${{ github.sha }}-none
+          restore-keys: milliy-out-${{ github.ref_name }}-${{ github.sha }}-
+
+      - name: Reset source timestamps.
+        if: steps.cache-out.outputs.cache-matched-key != ''
+        shell: bash
+        run: |
+          # Fresh checkout makes every source newer than the restored objects;
+          # the cache is keyed by commit, so sources are identical.
+          cd "$TBUILD/$REPO_NAME"
+          find . -path ./out -prune -o -name .git -prune -o -type f -print0 | xargs -0 touch -d '2020-01-01 00:00:00'
+          echo "restored: ${{ steps.cache-out.outputs.cache-matched-key }}"
+
+      - name: Build start.
+        if: steps.libres.outputs.state == 'cached' || steps.libres.outputs.state == 'done'
+        shell: bash
+        run: |
+          echo "BUILD_START=$(date +%s)" >> $GITHUB_ENV
+          echo "BUILD_LIMIT=${{ steps.libres.outputs.state == 'done' && 180 || 285 }}" >> $GITHUB_ENV
+
+      - name: Milliygram build.
+        id: build
+        if: steps.libres.outputs.state == 'cached' || steps.libres.outputs.state == 'done'
+        timeout-minutes: ${{ steps.libres.outputs.state == 'done' && 180 || 285 }}
+        continue-on-error: true
         env:
           API_ID: ${{ secrets.APP_ID }}
           API_HASH: ${{ secrets.APP_HASH }}
@@ -212,21 +241,70 @@ jobs:
           )
           cd %TBUILD%\%REPO_NAME%\Telegram
 
-          call configure.bat ^
-          x64 ^
-          -D TDESKTOP_API_ID=%API_ID% ^
-          -D TDESKTOP_API_HASH=%API_HASH% ^
-          -D CMAKE_CONFIGURATION_TYPES=Release ^
-          -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= ^
-          -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
-          -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON
-          if errorlevel 1 exit /b 1
+          if not exist ..\out\build.ninja (
+            call configure.bat ^
+            -G "Ninja Multi-Config" ^
+            -D TDESKTOP_API_ID=%API_ID% ^
+            -D TDESKTOP_API_HASH=%API_HASH% ^
+            -D CMAKE_CONFIGURATION_TYPES=Release ^
+            -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= ^
+            -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
+            -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON
+            if errorlevel 1 exit /b 1
+          )
 
           cmake --build ..\out --config Release --parallel
           if errorlevel 1 exit /b 1
 
+      - name: Build result.
+        id: buildres
+        if: always() && steps.build.outcome != 'skipped'
+        shell: bash
+        run: |
+          NOW=$(date +%s)
+          ELAPSED=$(( (NOW - BUILD_START) / 60 ))
+          echo "build outcome=${{ steps.build.outcome }} build time=${ELAPSED}min limit=${BUILD_LIMIT}"
+          if [ "${{ steps.build.outcome }}" = "success" ]; then
+            echo "state=done" >> $GITHUB_OUTPUT
+          elif [ $ELAPSED -ge $((BUILD_LIMIT - 3)) ]; then
+            echo "state=partial" >> $GITHUB_OUTPUT
+          else
+            echo "::error::Build failed (not a timeout)."
+            echo "state=failed" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Save build cache.
+        if: always() && (steps.buildres.outputs.state == 'partial' || steps.buildres.outputs.state == 'failed')
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}\out
+          key: milliy-out-${{ github.ref_name }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Continue build in a new run.
+        if: always() && steps.buildres.outputs.state == 'partial'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          CHAIN=${{ inputs.chain || '0' }}
+          MAX=${{ inputs.max_chain || '6' }}
+          NEXT=$((CHAIN + 1))
+          if [ $NEXT -gt $MAX ]; then
+            echo "Chain limit reached ($MAX)."; exit 1
+          fi
+          curl -sS -f -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/milliy-win.yml/dispatches" \
+            -d "{\"ref\":\"${GITHUB_REF_NAME}\",\"inputs\":{\"chain\":\"$NEXT\",\"max_chain\":\"$MAX\"}}"
+          echo "Dispatched continuation run #$NEXT."
+
+      - name: Fail on build error.
+        if: always() && steps.buildres.outputs.state == 'failed'
+        run: exit /b 1
+
       - name: Package.
-        if: steps.libres.outputs.state == 'cached' || steps.libres.outputs.state == 'done'
+        if: steps.buildres.outputs.state == 'done'
         shell: bash
         run: |
           OUT="$TBUILD/$REPO_NAME/out/Release"
@@ -236,13 +314,13 @@ jobs:
           cp "$OUT/Milliygram.exe" pkg/Milliygram/
           if [ -d "$OUT/modules" ]; then
             cp -r "$OUT/modules" pkg/Milliygram/
-            find pkg/Milliygram/modules -name '*.pdb' -delete -o -name '*.ilk' -delete -o -name '*.lib' -delete -o -name '*.exp' -delete || true
+            find pkg/Milliygram/modules \( -name '*.pdb' -o -name '*.ilk' -o -name '*.lib' -o -name '*.exp' \) -delete || true
           fi
           ls -laR pkg/Milliygram
 
       - uses: actions/upload-artifact@v7
         name: Upload artifact.
-        if: steps.libres.outputs.state == 'cached' || steps.libres.outputs.state == 'done'
+        if: steps.buildres.outputs.state == 'done'
         with:
           name: Milliygram-Windows-${{ env.APP_VERSION }}
           path: pkg\
