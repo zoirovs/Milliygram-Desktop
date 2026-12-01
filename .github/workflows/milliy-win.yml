@@ -20,7 +20,7 @@ permissions:
   actions: write
 
 concurrency:
-  group: milliy-win
+  group: milliy-win-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -129,6 +129,7 @@ jobs:
         continue-on-error: true
         run: |
           set CARGO_INCREMENTAL=0
+          set SKIP_DUMPSYMS=1
           %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent
 
       - name: Libraries result.
