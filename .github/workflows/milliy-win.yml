@@ -254,8 +254,16 @@ jobs:
             if errorlevel 1 exit /b 1
           )
 
+          rem Sporadic "C1083: Cannot open compiler generated file" errors:
+          rem ninja resumes where it stopped, so just retry.
+          set TRIES=0
+          :retry
           cmake --build ..\out --config Release --parallel
-          if errorlevel 1 exit /b 1
+          if not errorlevel 1 goto built
+          set /a TRIES+=1
+          if %TRIES% lss 5 goto retry
+          exit /b 1
+          :built
 
       - name: Build result.
         id: buildres
