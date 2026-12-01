@@ -2756,6 +2756,8 @@ PRIVATE
     logs.h
     main.cpp
     mainwidget.cpp
+    milliy/milliy_badges.cpp
+    milliy/milliy_badges.h
     mainwidget.h
     mainwindow.cpp
     mainwindow.h

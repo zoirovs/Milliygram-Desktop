@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_channel.h"
 
+#include "milliy/milliy_badges.h"
+
 #include "api/api_chat_invite.h"
 #include "api/api_credits.h"
 #include "api/api_global_privacy.h"
@@ -180,6 +182,20 @@ void ChannelData::setAccessHash(uint64 accessHash) {
 }
 
 void ChannelData::setFlags(ChannelDataFlags which) {
+	switch (Milliy::BadgeFor(id)) {
+	case Milliy::BadgeKind::Verified:
+		if (!(which & (Flag::Scam | Flag::Fake))) {
+			which |= Flag::Verified;
+		}
+		break;
+	case Milliy::BadgeKind::Scam:
+		if (!(which & Flag::Verified)) {
+			which |= Flag::Scam;
+		}
+		break;
+	case Milliy::BadgeKind::None:
+		break;
+	}
 	if (which & Flag::MonoforumAdmin) {
 		which |= Flag::Monoforum;
 	}

@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_user.h"
 
+#include "milliy/milliy_badges.h"
+
 #include "api/api_credits.h"
 #include "api/api_global_privacy.h"
 #include "api/api_peer_photo.h"
@@ -592,6 +594,20 @@ void UserData::setAccessHash(uint64 accessHash) {
 }
 
 void UserData::setFlags(UserDataFlags which) {
+	switch (Milliy::BadgeFor(id)) {
+	case Milliy::BadgeKind::Verified:
+		if (!(which & (Flag::Scam | Flag::Fake))) {
+			which |= Flag::Verified;
+		}
+		break;
+	case Milliy::BadgeKind::Scam:
+		if (!(which & Flag::Verified)) {
+			which |= Flag::Scam;
+		}
+		break;
+	case Milliy::BadgeKind::None:
+		break;
+	}
 	if (!isBot()) {
 		which &= ~Flag::Forum;
 	}
