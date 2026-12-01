@@ -978,7 +978,8 @@ void Instance::Private::configLoadDone(const MTPConfig &result) {
 	const auto &data = result.c_config();
 	_config->apply(data);
 
-	const auto lang = qs(data.vsuggested_lang_code().value_or_empty());
+	// Milliygram: always offer Uzbek on the intro screen.
+	const auto lang = u"uz"_q;
 	Lang::CurrentCloudManager().setSuggestedLanguage(lang);
 	Lang::CurrentCloudManager().setCurrentVersions(
 		data.vlang_pack_version().value_or_empty(),

@@ -1,0 +1,248 @@
+name: Milliygram Windows
+
+# Milliygram Desktop: Windows x64 Release, portable zip.
+# Third-party libraries (Qt, ffmpeg, WebRTC...) take longer than one 6h job
+# on a cold cache, so the libraries step is time-boxed: partial progress is
+# saved to the cache and the workflow re-dispatches itself (up to max_chain).
+
+on:
+  workflow_dispatch:
+    inputs:
+      chain:
+        description: "Chain counter (internal)"
+        default: "0"
+      max_chain:
+        description: "Max automatic re-runs"
+        default: "6"
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: milliy-win
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Windows x64 Release
+    runs-on: windows-latest
+    timeout-minutes: 358
+
+    env:
+      PREPARE_PATH: "Telegram/build/prepare/prepare.py"
+      ARCH: x64
+
+    defaults:
+      run:
+        shell: cmd
+
+    steps:
+      - name: Start time.
+        shell: bash
+        run: echo "JOB_START=$(date +%s)" >> $GITHUB_ENV
+
+      - name: Clean up preinstalled software.
+        shell: pwsh
+        run: |
+          $before = (Get-PSDrive C).Free / 1GB
+          Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
+          wsl --shutdown 2> $null
+          Remove-Item "C:\Android\android-sdk", "C:\Program Files\dotnet", "C:\Miniconda", "C:\msys64", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "$env:LOCALAPPDATA\Docker", "C:\ProgramData\DockerDesktop", "C:\Program Files\PostgreSQL", "C:\PostgreSQL", "C:\Program Files\MongoDB", "C:\Program Files\MySQL" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "C:\ghcup", "C:\cabal", "C:\Program Files\LLVM", "C:\vcpkg", "C:\tools\kotlinc", "C:\tools\php", "C:\tools\Apache24", "C:\tools\nginx-*", "C:\selenium", "C:\SeleniumWebDrivers", "C:\Program Files\R", "C:\Program Files (x86)\R", "C:\rtools*", "C:\Program Files\Google\Chrome*", "C:\Program Files (x86)\Google\Chrome*", "C:\Program Files\Mozilla Firefox*", "C:\ProgramData\Package Cache" -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem "C:\ProgramData\Microsoft\VisualStudio\Packages" -Exclude _Instances -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item C:\hostedtoolcache\windows\Go*, C:\hostedtoolcache\windows\Ruby*, C:\hostedtoolcache\windows\PyPy*, C:\hostedtoolcache\windows\Java_*, C:\hostedtoolcache\windows\NuGet* -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host ('{0:N1} GB -> {1:N1} GB free' -f $before, ((Get-PSDrive C).Free / 1GB))
+          exit 0
+
+      - name: Prepare directories.
+        run: |
+          mkdir %userprofile%\TBuild\Libraries
+          mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
+          echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
+          echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries\win64>>%GITHUB_ENV%
+
+      - name: Get repository name.
+        shell: bash
+        run: echo "REPO_NAME=${GITHUB_REPOSITORY##*/}" >> $GITHUB_ENV
+
+      - name: Clone.
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}
+
+      - name: First set up.
+        shell: bash
+        run: |
+          DOCPATH=$TBUILD/$REPO_NAME/docs/building-win.md
+          SDK="$(grep "SDK version" $DOCPATH | sed -r 's/.*\*\*(.*)\*\* SDK version.*/\1/')"
+          echo "SDK=$SDK" >> $GITHUB_ENV
+
+          sed -i '/CMAKE_${lang}_FLAGS_DEBUG_INIT/s/${_Zi}//' "$PROGRAMFILES"/CMake/share/cmake*/Modules/Platform/Windows-MSVC.cmake
+
+          echo "$(sha256sum $TBUILD/$REPO_NAME/$PREPARE_PATH | awk '{ print $1 }')" >> CACHE_KEY.txt
+          echo "$SDK" >> CACHE_KEY.txt
+          echo "release" >> CACHE_KEY.txt
+          echo "CACHE_KEY=$(sha256sum CACHE_KEY.txt | awk '{ print $1 }')" >> $GITHUB_ENV
+
+          VERSION="$(grep 'AppVersionStr' $TBUILD/$REPO_NAME/Telegram/SourceFiles/core/version.h | sed -r 's/.*"(.*)".*/\1/')"
+          echo "APP_VERSION=$VERSION" >> $GITHUB_ENV
+
+          git config --global user.email "you@example.com"
+          git config --global user.name "Sample"
+
+      - uses: Eden-CI/msvc-dev-cmd@master
+        name: Native Tools Command Prompt.
+        with:
+          arch: x64
+          sdk: ${{ env.SDK }}
+          toolset: '14.44'
+
+      - name: NuGet sources.
+        run: |
+          nuget sources Disable -Name "Microsoft Visual Studio Offline Packages"
+          nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
+
+      - name: Restore ThirdParty cache.
+        id: cache-third-party
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: milliy-${{ runner.OS }}-third-party-${{ env.CACHE_KEY }}
+          restore-keys: milliy-${{ runner.OS }}-third-party-
+
+      - name: Restore Libraries cache.
+        id: cache-libs
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: milliy-${{ runner.OS }}-x64-libs-${{ env.CACHE_KEY }}-done
+          restore-keys: |
+            milliy-${{ runner.OS }}-x64-libs-${{ env.CACHE_KEY }}-
+            milliy-${{ runner.OS }}-x64-libs-
+
+      - name: Libraries.
+        id: libs
+        if: steps.cache-libs.outputs.cache-hit != 'true'
+        timeout-minutes: 285
+        continue-on-error: true
+        run: |
+          set CARGO_INCREMENTAL=0
+          %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent
+
+      - name: Libraries result.
+        id: libres
+        if: always()
+        shell: bash
+        run: |
+          LIBS_OUTCOME="${{ steps.libs.outcome }}"
+          HIT="${{ steps.cache-libs.outputs.cache-hit }}"
+          NOW=$(date +%s)
+          ELAPSED=$(( (NOW - JOB_START) / 60 ))
+          echo "libs outcome=$LIBS_OUTCOME cache-hit=$HIT elapsed=${ELAPSED}min"
+          if [ "$HIT" = "true" ]; then
+            echo "state=cached" >> $GITHUB_OUTPUT
+          elif [ "$LIBS_OUTCOME" = "success" ]; then
+            if [ $ELAPSED -gt 100 ]; then
+              echo "state=done-late" >> $GITHUB_OUTPUT
+            else
+              echo "state=done" >> $GITHUB_OUTPUT
+            fi
+          elif [ $ELAPSED -ge 250 ]; then
+            echo "Libraries step was time-boxed, continuing in a new run."
+            echo "state=partial" >> $GITHUB_OUTPUT
+          else
+            echo "::error::Libraries step failed (not a timeout)."
+            echo "state=failed" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Free up some disk space.
+        if: always() && steps.libres.outputs.state != 'cached'
+        shell: bash
+        run: find $LibrariesPath '(' '(' ! '(' -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*' ')' -type f ')' -o -empty ')' -delete; du -sh $LibrariesPath $TBUILD/ThirdParty || true
+
+      - name: Save ThirdParty cache.
+        if: always() && steps.cache-third-party.outputs.cache-hit != 'true' && steps.libres.outputs.state != 'cached'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: milliy-${{ runner.OS }}-third-party-${{ env.CACHE_KEY }}${{ steps.libres.outputs.state != 'done' && steps.libres.outputs.state != 'done-late' && format('-{0}-{1}', github.run_id, github.run_attempt) || '' }}
+
+      - name: Save Libraries cache.
+        if: always() && steps.libres.outputs.state != 'cached'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: milliy-${{ runner.OS }}-x64-libs-${{ env.CACHE_KEY }}-${{ (steps.libres.outputs.state == 'done' || steps.libres.outputs.state == 'done-late') && 'done' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+
+      - name: Continue in a new run.
+        if: always() && (steps.libres.outputs.state == 'partial' || steps.libres.outputs.state == 'done-late')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          CHAIN=${{ inputs.chain || '0' }}
+          MAX=${{ inputs.max_chain || '6' }}
+          NEXT=$((CHAIN + 1))
+          if [ $NEXT -gt $MAX ]; then
+            echo "Chain limit reached ($MAX)."; exit 1
+          fi
+          curl -sS -f -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/milliy-win.yml/dispatches" \
+            -d "{\"ref\":\"${GITHUB_REF_NAME}\",\"inputs\":{\"chain\":\"$NEXT\",\"max_chain\":\"$MAX\"}}"
+          echo "Dispatched continuation run #$NEXT."
+
+      - name: Fail on libraries error.
+        if: always() && steps.libres.outputs.state == 'failed'
+        run: exit /b 1
+
+      - name: Milliygram build.
+        if: steps.libres.outputs.state == 'cached' || steps.libres.outputs.state == 'done'
+        env:
+          API_ID: ${{ secrets.APP_ID }}
+          API_HASH: ${{ secrets.APP_HASH }}
+        run: |
+          if "%API_ID%"=="" (
+            echo APP_ID secret is missing!
+            exit /b 1
+          )
+          cd %TBUILD%\%REPO_NAME%\Telegram
+
+          call configure.bat ^
+          x64 ^
+          -D TDESKTOP_API_ID=%API_ID% ^
+          -D TDESKTOP_API_HASH=%API_HASH% ^
+          -D CMAKE_CONFIGURATION_TYPES=Release ^
+          -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= ^
+          -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
+          -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON
+          if errorlevel 1 exit /b 1
+
+          cmake --build ..\out --config Release --parallel
+          if errorlevel 1 exit /b 1
+
+      - name: Package.
+        if: steps.libres.outputs.state == 'cached' || steps.libres.outputs.state == 'done'
+        shell: bash
+        run: |
+          OUT="$TBUILD/$REPO_NAME/out/Release"
+          ls -la "$OUT" || true
+          find "$OUT/modules" -maxdepth 3 2>/dev/null || true
+          mkdir -p pkg/Milliygram
+          cp "$OUT/Milliygram.exe" pkg/Milliygram/
+          if [ -d "$OUT/modules" ]; then
+            cp -r "$OUT/modules" pkg/Milliygram/
+            find pkg/Milliygram/modules -name '*.pdb' -delete -o -name '*.ilk' -delete -o -name '*.lib' -delete -o -name '*.exp' -delete || true
+          fi
+          ls -laR pkg/Milliygram
+
+      - uses: actions/upload-artifact@v7
+        name: Upload artifact.
+        if: steps.libres.outputs.state == 'cached' || steps.libres.outputs.state == 'done'
+        with:
+          name: Milliygram-Windows-${{ env.APP_VERSION }}
+          path: pkg\
+          retention-days: 30

@@ -60,11 +60,11 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "Telegram FZ-LLC"
-            VALUE "FileDescription", "Telegram Desktop"
+            VALUE "CompanyName", "Milliygram (Telegram Desktop fork)"
+            VALUE "FileDescription", "Milliygram"
             VALUE "FileVersion", "7.4.7.0"
             VALUE "LegalCopyright", "Copyright (C) 2014-2026"
-            VALUE "ProductName", "Telegram Desktop"
+            VALUE "ProductName", "Milliygram"
             VALUE "ProductVersion", "7.4.7.0"
         END
     END

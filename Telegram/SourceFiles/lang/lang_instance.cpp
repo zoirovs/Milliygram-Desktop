@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "lang/lang_instance.h"
 
+#include <QtCore/QRegularExpression>
+
 #include "core/application.h"
 #include "storage/serialize_common.h"
 #include "storage/localstorage.h"
@@ -199,6 +201,19 @@ QString PluralCodeForCustom(
 	return DefaultLanguageId();
 }
 
+// Milliygram: rebrand cloud language pack values ("Telegram" -> "Milliygram"),
+// keeping Telegram Premium / Stars / Business etc., domains and @usernames.
+QString MilliyBrand(QString value) {
+	if (!value.contains(u"Telegram"_q)) {
+		return value;
+	}
+	static const auto regex = QRegularExpression(
+		u"(?<![@/\\\\.\\w])Telegram(?![\\w]|\\.(org|me|com)"
+		"|\\s+(Premium|Stars|Business|Gateway|Passport|Gift|Ads|API"
+		"|Fragment|Support))"_q);
+	return value.replace(regex, u"Milliygram"_q);
+}
+
 template <typename Save>
 void ParseKeyValue(
 		const QByteArray &key,
@@ -208,7 +223,7 @@ void ParseKeyValue(
 	if (index != kKeysCount) {
 		ValueParser parser(key, index, value);
 		if (parser.parse()) {
-			save(index, parser.takeResult());
+			save(index, MilliyBrand(parser.takeResult()));
 		}
 	} else if (!key.startsWith("cloud_")) {
 		DEBUG_LOG(("Lang Warning: Unknown key '%1'"
